@@ -2254,6 +2254,7 @@ updBubbles();
  const btn=document.getElementById('mus');if(!btn)return;
  const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
  let ctx=null,out=null,musik=null,klang=null,hall=null,echo=null,padLP=null,lfo=null,timer=null,on=true;
+ const VOL=.45;   // Grundlautstaerke der Hintergrundmusik
  try{on=localStorage.getItem('lupenstadt-mus')!=='0'}catch(e){}
 
  const f=s=>146.83*Math.pow(2,s/12);                     // Halbtoene ab D3
@@ -2360,21 +2361,29 @@ updBubbles();
  }
  const SFX={
   // Zwischenschritt: ein einzelner heller Ton - schlicht
-  good:()=>ton(28,0,1.2,.14,'sine',true),
+  good:()=>{ton(28,0,1.35,.34,'sine',true);ton(40,0,.5,.06,'sine',false)},
   // Fall geloest: Arpeggio als Abschluss
-  win:()=>{[0,4,7,12,16].forEach((d,i)=>ton(24+d,i*.1,1.6,.13,'sine',true));
-           setTimeout(()=>{if(live())zupf(12,ctx.currentTime,.07,klang)},40)},
+  win:()=>{[0,4,7,12,16].forEach((d,i)=>ton(24+d,i*.1,1.7,.24,'sine',true));
+           setTimeout(()=>{if(live())zupf(12,ctx.currentTime,.12,klang)},40)},
   // Spur gefunden
-  trail:()=>ton(21,0,.6,.085,'triangle',false),
+  trail:()=>ton(21,0,.6,.13,'triangle',false),
   // Daneben: leichtes Dueduem, zwei absteigende Toene neben der Tonart
-  miss:()=>{ton(6,0,.2,.085,'triangle',false,-12);ton(1,.17,.45,.085,'triangle',false,-12)},
+  miss:()=>{ton(6,0,.22,.17,'triangle',false,-12);ton(1,.17,.5,.17,'triangle',false,-12)},
   // Falsches Codewort: dasselbe, etwas laenger und tiefer
-  bad:()=>{ton(4,0,.24,.1,'triangle',false,-14);ton(-2,.22,.7,.1,'triangle',false,-14)},
-  tick:()=>ton(16,0,.13,.05,'triangle')
+  bad:()=>{ton(4,0,.26,.19,'triangle',false,-14);ton(-2,.22,.75,.19,'triangle',false,-14)},
+  tick:()=>ton(16,0,.13,.09,'triangle')
  };
  const live=()=>on&&ctx&&ctx.state==='running';
+ // Musik kurz zurueckziehen, damit der Effekt klar oben liegt
+ function ducken(dauer){
+  if(!timer||!musik)return;const t=ctx.currentTime;
+  musik.gain.cancelScheduledValues(t);
+  musik.gain.setTargetAtTime(VOL*.35,t,.04);
+  musik.gain.setTargetAtTime(VOL,t+dauer,.45);
+ }
  window.__sfx=(k,txt)=>{if(!live())return;
   if(k==='good'&&/gel\u00f6st|Alle gefunden/.test(txt||''))k='win';
+  if(k!=='tick')ducken(k==='win'?1.1:.55);
   (SFX[k]||SFX.miss)()};
  addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('#acts button');if(b&&live())SFX.tick()},true);
 
@@ -2383,7 +2392,7 @@ updBubbles();
   if(!ctx)build();
   if(ctx.state==='suspended')ctx.resume();
   musik.gain.cancelScheduledValues(ctx.currentTime);
-  musik.gain.setTargetAtTime(.85,ctx.currentTime,2);
+  musik.gain.setTargetAtTime(VOL,ctx.currentTime,2);
   if(!timer){naechster=0;naechsterTakt()}
  }
  function stop(){
