@@ -2115,9 +2115,17 @@ const svg=$('map'),stage=$('stage'),world=$('world'),marks=$('marks'),hintL=$('h
 const TP=t=>P(t[0],t[1],t[2]);
 let OX=0,OY=0;
 function sizeStage(){OX=Math.round(innerWidth*.5);OY=Math.round(innerHeight*.5);Object.assign(stage.style,{left:-OX+'px',top:-OY+'px',width:innerWidth+2*OX+'px',height:innerHeight+2*OY+'px'})}
-const V={s:1,tx:0,ty:0},Cm={s:1,tx:0,ty:0};let ct=0,raf=0;
+const V={s:1,tx:0,ty:0},Cm={s:1,tx:0,ty:0},pts=new Map();let ct=0,raf=0;
 function commit(){world.setAttribute('transform',`translate(${n(V.tx+OX)},${n(V.ty+OY)})scale(${V.s.toFixed(4)})`);Object.assign(Cm,V);stage.style.transform=''}
-function live(){raf=0;const k=V.s/Cm.s,a=V.tx+OX-k*(Cm.tx+OX),b=V.ty+OY-k*(Cm.ty+OY);stage.style.transform=`translate(${a.toFixed(1)}px,${b.toFixed(1)}px) scale(${k.toFixed(4)})`;clearTimeout(ct);ct=setTimeout(commit,170)}
+// Das Setzen des SVG-Transforms kostet ein Re-Layout ueber die ganze Stadt (>100k Knoten).
+// Solange die guenstige CSS-Transform der Buehne noch scharf genug ist und genug Rand
+// uebrig hat, wird deshalb gar nicht committet - das macht Schieben und kleine Zooms fluessig.
+function needCommit(){const k=V.s/Cm.s;if(k>1.25||k<.8)return true;
+ const a=V.tx+OX-k*(Cm.tx+OX),b=V.ty+OY-k*(Cm.ty+OY);
+ return Math.abs(a)>OX*.5||Math.abs(b)>OY*.5}
+const idle=window.requestIdleCallback||(f=>setTimeout(()=>f({timeRemaining:()=>9}),1));
+function maybeCommit(){if(pts.size||!needCommit())return;idle(()=>{if(!pts.size&&needCommit())commit()},{timeout:400})}
+function live(){raf=0;const k=V.s/Cm.s,a=V.tx+OX-k*(Cm.tx+OX),b=V.ty+OY-k*(Cm.ty+OY);stage.style.transform=`translate(${a.toFixed(1)}px,${b.toFixed(1)}px) scale(${k.toFixed(4)})`;clearTimeout(ct);ct=setTimeout(maybeCommit,200)}
 const sched=()=>{if(!raf)raf=requestAnimationFrame(live)};
 const mob=()=>innerWidth<=640;
 const fitS=()=>Math.min(innerWidth/MW,innerHeight/MH);
@@ -2130,7 +2138,7 @@ function flyTo(x,y,s){cancelAnimationFrame(anim);const a={...V},ts=Math.min(7,Ma
  const cx=mob()?innerWidth/2:innerWidth/2+(innerWidth>900?185:0),cy=mob()?innerHeight*.3:innerHeight/2;
  const b={s:ts,tx:cx-x*ts,ty:cy-y*ts},t0=performance.now(),d=700;
  const st=t=>{let p=Math.min(1,(t-t0)/d);p=p<.5?2*p*p:1-(-2*p+2)**2/2;V.s=a.s+(b.s-a.s)*p;V.tx=a.tx+(b.tx-a.tx)*p;V.ty=a.ty+(b.ty-a.ty)*p;if(p>=1)clamp();live();if(p<1)anim=requestAnimationFrame(st)};anim=requestAnimationFrame(st)}
-const pts=new Map();let gest=null;
+let gest=null;
 svg.addEventListener('pointerdown',e=>{cancelAnimationFrame(anim);svg.setPointerCapture(e.pointerId);pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
  if(pts.size===1)gest={t:performance.now(),moved:0,multi:false};else if(gest)gest.multi=true;svg.classList.add('drag')});
 svg.addEventListener('pointermove',e=>{const prev=pts.get(e.pointerId);if(!prev)return;const c={x:e.clientX,y:e.clientY};
@@ -2141,7 +2149,7 @@ svg.addEventListener('pointermove',e=>{const prev=pts.get(e.pointerId);if(!prev)
   V.tx+=nm.x-om.x;V.ty+=nm.y-om.y;zoomAt(nm.x,nm.y,nd/od)}
  pts.set(e.pointerId,c)});
 const up=e=>{if(!pts.has(e.pointerId))return;pts.delete(e.pointerId);
- if(pts.size===0){svg.classList.remove('drag');if(gest&&!gest.multi&&gest.moved<9&&performance.now()-gest.t<700&&e.type==='pointerup')tap(e.clientX,e.clientY);gest=null}};
+ if(pts.size===0){svg.classList.remove('drag');clearTimeout(ct);ct=setTimeout(maybeCommit,200);if(gest&&!gest.multi&&gest.moved<9&&performance.now()-gest.t<700&&e.type==='pointerup')tap(e.clientX,e.clientY);gest=null}};
 svg.addEventListener('pointerup',up);svg.addEventListener('pointercancel',up);
 svg.addEventListener('wheel',e=>{e.preventDefault();const k=e.ctrlKey?Math.exp(-e.deltaY*.012):Math.exp(-e.deltaY*(e.deltaMode===1?.05:.0018));zoomAt(e.clientX,e.clientY,k)},{passive:false});
 $('zin').onclick=()=>zoomAt(innerWidth/2,innerHeight/2,1.6);$('zout').onclick=()=>zoomAt(innerWidth/2,innerHeight/2,1/1.6);$('zfit').onclick=fit;
