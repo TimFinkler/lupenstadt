@@ -2249,80 +2249,149 @@ updBubbles();
 }
 </script>
 <script>
-// ---- Entspannte Hintergrundmusik (im Browser erzeugt, keine Audiodatei) ----
+// ---- Musik und Klang (komplett im Browser erzeugt, keine Audiodateien) ----
 (function(){
  const btn=document.getElementById('mus');if(!btn)return;
  const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
- let ctx=null,master=null,dl=null,sfx=null,timer=null,bellT=null,on=true;
+ let ctx=null,out=null,musik=null,klang=null,hall=null,echo=null,padLP=null,lfo=null,timer=null,on=true;
  try{on=localStorage.getItem('lupenstadt-mus')!=='0'}catch(e){}
- const CH=[[0,7,16,26],[-3,4,12,19],[-7,0,9,16],[-5,2,5,12]];
- const PENT=[12,14,16,19,21,24,26,28];
- const f=s=>146.83*Math.pow(2,s/12);
- let ci=0;
+
+ const f=s=>146.83*Math.pow(2,s/12);                     // Halbtoene ab D3
+ const R=(a,b)=>a+Math.random()*(b-a);
+ const pick=a=>a[Math.floor(Math.random()*a.length)];
+
+ // Akkordfolge in D-Dur, jeder Akkord einen Takt lang
+ const FOLGE=[[0,7,16,23],[-3,4,12,19],[-7,0,9,16],[-5,2,5,12],
+              [0,7,16,26],[-7,0,9,16],[-3,4,12,19],[-5,2,9,14]];
+ const TAKT=8;                                            // Sekunden pro Akkord
+ let takt=0,naechster=0;
+
+ // Nachhall aus gefiltertem Rauschen - gibt den Toenen Raum
+ function impuls(dauer,abfall){
+  const r=ctx.sampleRate,len=Math.floor(r*dauer),b=ctx.createBuffer(2,len,r);
+  for(let c=0;c<2;c++){const d=b.getChannelData(c);let z=0;
+   for(let i=0;i<len;i++){const t=i/len;
+    z=(z*2+(Math.random()*2-1))/3;                        // leicht geglaettet = weicher
+    d[i]=z*Math.pow(1-t,abfall)*Math.min(1,i/400);}}
+  return b;
+ }
+
  function build(){
   ctx=new AC();
-  master=ctx.createGain();master.gain.value=0;
-  const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.value=1700;lp.Q.value=.4;
-  master.connect(lp);lp.connect(ctx.destination);
-  dl=ctx.createDelay(1);dl.delayTime.value=.38;
-  const fb=ctx.createGain();fb.gain.value=.32;
-  dl.connect(fb);fb.connect(dl);dl.connect(master);
-  sfx=ctx.createGain();sfx.gain.value=1;sfx.connect(lp);
+  out=ctx.createGain();out.gain.value=1;out.connect(ctx.destination);
+
+  hall=ctx.createConvolver();hall.buffer=impuls(3.2,2.4);
+  const hallG=ctx.createGain();hallG.gain.value=.5;hall.connect(hallG);hallG.connect(out);
+
+  echo=ctx.createDelay(1);echo.delayTime.value=.42;
+  const fb=ctx.createGain();fb.gain.value=.3;
+  const echoLP=ctx.createBiquadFilter();echoLP.type='lowpass';echoLP.frequency.value=1600;
+  echo.connect(echoLP);echoLP.connect(fb);fb.connect(echo);echo.connect(out);echo.connect(hall);
+
+  musik=ctx.createGain();musik.gain.value=0;
+  padLP=ctx.createBiquadFilter();padLP.type='lowpass';padLP.frequency.value=1100;padLP.Q.value=.7;
+  musik.connect(padLP);padLP.connect(out);
+  const mHall=ctx.createGain();mHall.gain.value=.45;musik.connect(mHall);mHall.connect(hall);
+
+  // langsame Filterbewegung, damit die Flaeche nicht steht
+  lfo=ctx.createOscillator();lfo.frequency.value=.045;
+  const lfoG=ctx.createGain();lfoG.gain.value=420;
+  lfo.connect(lfoG);lfoG.connect(padLP.frequency);lfo.start();
+
+  klang=ctx.createGain();klang.gain.value=1;klang.connect(out);
+  const kHall=ctx.createGain();kHall.gain.value=.35;klang.connect(kHall);kHall.connect(hall);
  }
- // ---- Klangeffekte: kurze Toene, aus denselben Bausteinen wie die Musik ----
- function ping(semi,at,dur,vol,type,echo){
+
+ // Eine Flaechenstimme: zwei leicht verstimmte Saegezaehne, weich ein- und ausgeblendet
+ function flaeche(semi,t,dauer,vol){
+  [-5,5].forEach(cent=>{
+   const o=ctx.createOscillator(),g=ctx.createGain();
+   o.type='sawtooth';o.frequency.value=f(semi);o.detune.value=cent+R(-3,3);
+   g.gain.setValueAtTime(0,t);
+   g.gain.linearRampToValueAtTime(vol/2,t+dauer*.4);
+   g.gain.linearRampToValueAtTime(0,t+dauer);
+   o.connect(g);g.connect(musik);o.start(t);o.stop(t+dauer+.1);
+  });
+ }
+ function bass(semi,t,dauer,vol){
+  const o=ctx.createOscillator(),g=ctx.createGain();
+  o.type='sine';o.frequency.value=f(semi);
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.8);
+  g.gain.linearRampToValueAtTime(0,t+dauer);
+  o.connect(g);g.connect(musik);o.start(t);o.stop(t+dauer+.1);
+ }
+ // Zupfton: Dreieck mit eigenem Filterabfall, klingt nach weicher Harfe
+ function zupf(semi,t,vol,bus){
+  const o=ctx.createOscillator(),g=ctx.createGain(),lp=ctx.createBiquadFilter();
+  o.type='triangle';o.frequency.value=f(semi);
+  lp.type='lowpass';lp.frequency.setValueAtTime(3600,t);
+  lp.frequency.exponentialRampToValueAtTime(700,t+1.4);
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.015);
+  g.gain.exponentialRampToValueAtTime(.0001,t+2.2);
+  o.connect(lp);lp.connect(g);g.connect(bus||musik);g.connect(echo);
+  o.start(t);o.stop(t+2.3);
+ }
+
+ function naechsterTakt(){
+  const t=Math.max(ctx.currentTime+.1,naechster||ctx.currentTime+.1);
+  const akk=FOLGE[takt%FOLGE.length],i=takt;takt++;
+  akk.forEach((s,k)=>flaeche(s,t,TAKT+2.5,.05/(1+k*.35)));
+  bass(akk[0]-12,t,TAKT+1.5,.075);
+  // Zupftoene: Akkordtoene eine Oktave hoeher, locker ueber den Takt verteilt
+  const pool=akk.map(s=>s<12?s+12:s).concat([akk[0]+24]);
+  const dicht=i%4===3?3:(i%2?4:5);
+  for(let k=0;k<dicht;k++){
+   const at=t+k*(TAKT/dicht)+R(-.12,.25);
+   zupf(pick(pool),at,R(.05,.085));
+   if(Math.random()<.3)zupf(pick(pool)+12,at+R(.14,.3),R(.025,.05));
+  }
+  naechster=t+TAKT;
+  timer=setTimeout(naechsterTakt,(TAKT-.6)*1000);
+ }
+
+ // ---- Klangeffekte ----
+ function ton(semi,at,dauer,vol,typ,mitEcho,cent){
   const t=ctx.currentTime+at,o=ctx.createOscillator(),g=ctx.createGain();
-  o.type=type||'sine';o.frequency.value=f(semi);
+  o.type=typ||'sine';o.frequency.value=f(semi);if(cent)o.detune.value=cent;
   g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.012);
-  g.gain.exponentialRampToValueAtTime(.0001,t+dur);
-  o.connect(g);g.connect(sfx);if(echo)g.connect(dl);
-  o.start(t);o.stop(t+dur+.05);
+  g.gain.exponentialRampToValueAtTime(.0001,t+dauer);
+  o.connect(g);g.connect(klang);if(mitEcho)g.connect(echo);
+  o.start(t);o.stop(t+dauer+.05);
  }
  const SFX={
-  good:()=>[0,7].forEach((d,i)=>ping(24+d,i*.09,1.1,.16,'sine',true)),      // Station gefunden
-  win:()=>[0,4,7,12].forEach((d,i)=>ping(24+d,i*.11,1.5,.15,'sine',true)),  // Fall geloest
-  trail:()=>ping(19,0,.5,.085,'triangle',false),                              // Spur / Hinweis
-  miss:()=>ping(0,0,.3,.075,'sine',false),                                   // daneben
-  bad:()=>{ping(7,0,.4,.12,'triangle');ping(3,.13,.5,.12,'triangle')},      // falsches Codewort
-  tick:()=>ping(16,0,.13,.06,'triangle')                                    // Knopfdruck
+  // Zwischenschritt: ein einzelner heller Ton - schlicht
+  good:()=>ton(28,0,1.2,.14,'sine',true),
+  // Fall geloest: Arpeggio als Abschluss
+  win:()=>{[0,4,7,12,16].forEach((d,i)=>ton(24+d,i*.1,1.6,.13,'sine',true));
+           setTimeout(()=>{if(live())zupf(12,ctx.currentTime,.07,klang)},40)},
+  // Spur gefunden
+  trail:()=>ton(21,0,.6,.085,'triangle',false),
+  // Daneben: leichtes Dueduem, zwei absteigende Toene neben der Tonart
+  miss:()=>{ton(6,0,.2,.085,'triangle',false,-12);ton(1,.17,.45,.085,'triangle',false,-12)},
+  // Falsches Codewort: dasselbe, etwas laenger und tiefer
+  bad:()=>{ton(4,0,.24,.1,'triangle',false,-14);ton(-2,.22,.7,.1,'triangle',false,-14)},
+  tick:()=>ton(16,0,.13,.05,'triangle')
  };
  const live=()=>on&&ctx&&ctx.state==='running';
  window.__sfx=(k,txt)=>{if(!live())return;
   if(k==='good'&&/gel\u00f6st|Alle gefunden/.test(txt||''))k='win';
   (SFX[k]||SFX.miss)()};
  addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('#acts button');if(b&&live())SFX.tick()},true);
- function pad(){
-  const t=ctx.currentTime,ch=CH[ci++%CH.length],dur=14;
-  ch.forEach((s,i)=>{
-   const o=ctx.createOscillator(),g=ctx.createGain();
-   o.type=i?'triangle':'sine';o.frequency.value=f(s);o.detune.value=Math.random()*8-4;
-   g.gain.setValueAtTime(0,t);
-   g.gain.linearRampToValueAtTime(.095/(1+i*.3),t+5);
-   g.gain.linearRampToValueAtTime(0,t+dur);
-   o.connect(g);g.connect(master);o.start(t);o.stop(t+dur+.1);
-  });
- }
- function bell(){
-  const t=ctx.currentTime,o=ctx.createOscillator(),g=ctx.createGain();
-  o.type='sine';o.frequency.value=f(PENT[Math.floor(Math.random()*PENT.length)]);
-  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.15,t+.02);
-  g.gain.exponentialRampToValueAtTime(.0001,t+3);
-  o.connect(g);g.connect(master);g.connect(dl);o.start(t);o.stop(t+3.1);
-  bellT=setTimeout(bell,2000+Math.random()*4500);
- }
+
+ // ---- Steuerung ----
  function start(){
   if(!ctx)build();
   if(ctx.state==='suspended')ctx.resume();
-  master.gain.cancelScheduledValues(ctx.currentTime);
-  master.gain.setTargetAtTime(.75,ctx.currentTime,1.5);
-  if(!timer){pad();timer=setInterval(pad,10000);bellT=setTimeout(bell,3000)}
+  musik.gain.cancelScheduledValues(ctx.currentTime);
+  musik.gain.setTargetAtTime(.85,ctx.currentTime,2);
+  if(!timer){naechster=0;naechsterTakt()}
  }
  function stop(){
   if(!ctx)return;
-  master.gain.cancelScheduledValues(ctx.currentTime);
-  master.gain.setTargetAtTime(0,ctx.currentTime,.6);
-  clearInterval(timer);timer=null;clearTimeout(bellT);bellT=null;
-  setTimeout(()=>{if(!on&&ctx&&ctx.state==='running')ctx.suspend()},1800);
+  musik.gain.cancelScheduledValues(ctx.currentTime);
+  musik.gain.setTargetAtTime(0,ctx.currentTime,.7);
+  clearTimeout(timer);timer=null;
+  setTimeout(()=>{if(!on&&ctx&&ctx.state==='running')ctx.suspend()},2200);
  }
  const sync=()=>{btn.classList.toggle('off',!on);btn.setAttribute('aria-pressed',on?'true':'false');btn.title=on?'Ton aus':'Ton an'};
  btn.onclick=()=>{on=!on;try{localStorage.setItem('lupenstadt-mus',on?'1':'0')}catch(e){}sync();on?start():stop()};
