@@ -95,6 +95,9 @@ button.pri{background:var(--ink);color:#fff}
 #comp{position:fixed;right:64px;top:10px;z-index:5;background:var(--card);border:2px solid var(--ink);border-radius:12px;box-shadow:2px 2px 0 var(--ink);padding:2px 4px}
 @media(max-width:640px){#comp{right:62px;top:8px;transform:scale(.85);transform-origin:top right}}
 #zoom button{width:44px;height:44px;padding:0;font-size:22px;box-shadow:2px 2px 0 var(--ink)}
+#mus.off{opacity:.45}
+#mus.off::after{content:"";position:absolute;width:26px;height:2px;background:var(--ink);transform:rotate(-45deg)}
+#mus{position:relative;overflow:hidden}
 #panel{position:fixed;left:12px;top:70px;width:min(370px,calc(100vw - 24px));max-height:calc(100vh - 90px);overflow:auto;background:var(--card);border:2px solid var(--ink);border-radius:14px;box-shadow:4px 4px 0 var(--ink);padding:12px 14px;z-index:5}
 #panel .hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 #panel h2{margin:0;font-size:24px;line-height:1.1;flex:1}
@@ -123,7 +126,7 @@ button.pri{background:var(--ink);color:#fff}
 </style>
 <div id="top"><h1>Lupenstadt</h1><button id="menuBtn">Fälle</button></div>
 <div id="comp" aria-label="Kompass: Norden zeigt nach rechts oben"><svg viewBox="-34 -30 68 60" width="68" height="60"><g stroke="#2a2622" stroke-width="1.6" stroke-linecap="round" fill="none"><path d="M0,0L22,-12.7M0,0L22,12.7M0,0L-22,12.7M0,0L-22,-12.7"/></g><path d="M22,-12.7l-7,-.2l3.4,6Z" fill="#2a2622"/><g font-family="Patrick Hand,sans-serif" font-size="11" text-anchor="middle" fill="#2a2622"><text x="29" y="-15">N</text><text x="29" y="22">O</text><text x="-29" y="22">S</text><text x="-29" y="-15">W</text></g></svg></div>
-<div id="zoom"><button id="zin" aria-label="Hineinzoomen">+</button><button id="zout" aria-label="Herauszoomen">−</button><button id="zfit" aria-label="Ganze Karte" style="font-size:17px">▢</button></div>
+<div id="zoom"><button id="zin" aria-label="Hineinzoomen">+</button><button id="zout" aria-label="Herauszoomen">−</button><button id="zfit" aria-label="Ganze Karte" style="font-size:17px">▢</button><button id="mus" aria-label="Musik an/aus" style="font-size:20px">♪</button></div>
 <div id="panel">
  <div class="hd"><h2 id="ct">Lupenstadt</h2><span class="lvl" id="lv"></span><button id="mini" aria-label="Einklappen">▾</button></div>
  <div id="body">
@@ -2236,6 +2239,67 @@ sizeStage();fit();commit();render();openMenu();
 updBubbles();
 
 }
+</script>
+<script>
+// ---- Entspannte Hintergrundmusik (im Browser erzeugt, keine Audiodatei) ----
+(function(){
+ const btn=document.getElementById('mus');if(!btn)return;
+ const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
+ let ctx=null,master=null,dl=null,timer=null,bellT=null,on=true;
+ try{on=localStorage.getItem('lupenstadt-mus')!=='0'}catch(e){}
+ const CH=[[0,7,16,26],[-3,4,12,19],[-7,0,9,16],[-5,2,5,12]];
+ const PENT=[12,14,16,19,21,24,26,28];
+ const f=s=>146.83*Math.pow(2,s/12);
+ let ci=0;
+ function build(){
+  ctx=new AC();
+  master=ctx.createGain();master.gain.value=0;
+  const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.value=1700;lp.Q.value=.4;
+  master.connect(lp);lp.connect(ctx.destination);
+  dl=ctx.createDelay(1);dl.delayTime.value=.38;
+  const fb=ctx.createGain();fb.gain.value=.32;
+  dl.connect(fb);fb.connect(dl);dl.connect(master);
+ }
+ function pad(){
+  const t=ctx.currentTime,ch=CH[ci++%CH.length],dur=14;
+  ch.forEach((s,i)=>{
+   const o=ctx.createOscillator(),g=ctx.createGain();
+   o.type=i?'triangle':'sine';o.frequency.value=f(s);o.detune.value=Math.random()*8-4;
+   g.gain.setValueAtTime(0,t);
+   g.gain.linearRampToValueAtTime(.095/(1+i*.3),t+5);
+   g.gain.linearRampToValueAtTime(0,t+dur);
+   o.connect(g);g.connect(master);o.start(t);o.stop(t+dur+.1);
+  });
+ }
+ function bell(){
+  const t=ctx.currentTime,o=ctx.createOscillator(),g=ctx.createGain();
+  o.type='sine';o.frequency.value=f(PENT[Math.floor(Math.random()*PENT.length)]);
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.15,t+.02);
+  g.gain.exponentialRampToValueAtTime(.0001,t+3);
+  o.connect(g);g.connect(master);g.connect(dl);o.start(t);o.stop(t+3.1);
+  bellT=setTimeout(bell,2000+Math.random()*4500);
+ }
+ function start(){
+  if(!ctx)build();
+  if(ctx.state==='suspended')ctx.resume();
+  master.gain.cancelScheduledValues(ctx.currentTime);
+  master.gain.setTargetAtTime(.75,ctx.currentTime,1.5);
+  if(!timer){pad();timer=setInterval(pad,10000);bellT=setTimeout(bell,3000)}
+ }
+ function stop(){
+  if(!ctx)return;
+  master.gain.cancelScheduledValues(ctx.currentTime);
+  master.gain.setTargetAtTime(0,ctx.currentTime,.6);
+  clearInterval(timer);timer=null;clearTimeout(bellT);bellT=null;
+  setTimeout(()=>{if(!on&&ctx&&ctx.state==='running')ctx.suspend()},1800);
+ }
+ const sync=()=>{btn.classList.toggle('off',!on);btn.setAttribute('aria-pressed',on?'true':'false');btn.title=on?'Musik aus':'Musik an'};
+ btn.onclick=()=>{on=!on;try{localStorage.setItem('lupenstadt-mus',on?'1':'0')}catch(e){}sync();on?start():stop()};
+ sync();
+ const kick=()=>{removeEventListener('pointerdown',kick);removeEventListener('keydown',kick);if(on)start()};
+ addEventListener('pointerdown',kick);addEventListener('keydown',kick);
+ addEventListener('visibilitychange',()=>{if(!ctx)return;if(document.hidden)ctx.suspend();else if(on&&timer)ctx.resume()});
+})();
 </script>
 </body>
 </html>
